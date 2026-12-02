@@ -205,7 +205,11 @@ public class ClientService extends Service {
         };
         try {
             getSystemService(ConnectivityManager.class).registerNetworkCallback(
-                    new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+                    new NetworkRequest.Builder()
+                            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                            // a hotspot with mobile data off still counts
+                            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .build(),
                     networkCallback);
         } catch (RuntimeException e) {
             networkCallback = null;
@@ -389,7 +393,13 @@ public class ClientService extends Service {
         }
     }
 
+    /**
+     * The SIM phone is always reached over Wi-Fi (its hotspot, or the home Wi-Fi). Every socket is
+     * bound to that Wi-Fi network explicitly, so the link works the same when the hotspot has no
+     * internet (mobile data off, no bundle) and Android does not treat it as the default network.
+     */
     private Socket findHost() {
+        Network wifi = wifiNetwork();
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
         String manual = Prefs.manualHost(this);
         if (!manual.isEmpty()) candidates.add(manual);
@@ -397,20 +407,41 @@ public class ClientService extends Service {
         if (!last.isEmpty()) candidates.add(last);
         candidates.addAll(wifiGateways()); // on the SIM phone's hotspot, the SIM phone is the gateway
         for (String h : candidates) {
-            Socket s = tryConnect(h);
+            Socket s = tryConnect(wifi, h);
             if (s != null) return s;
         }
-        for (String h : discover()) { // same home Wi-Fi: ask the network
+        for (String h : discover(wifi)) { // same home Wi-Fi: ask the network
             if (candidates.contains(h)) continue;
-            Socket s = tryConnect(h);
+            Socket s = tryConnect(wifi, h);
             if (s != null) return s;
         }
         return null;
     }
 
-    private static Socket tryConnect(String host) {
+    @SuppressWarnings("deprecation")
+    private Network wifiNetwork() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return n;
+            }
+        } catch (RuntimeException ignored) {
+            // no network info
+        }
+        return null;
+    }
+
+    private static Socket tryConnect(Network wifi, String host) {
         Socket s = new Socket();
         try {
+            if (wifi != null) {
+                try {
+                    wifi.bindSocket(s);
+                } catch (IOException | RuntimeException e) {
+                    // Wi-Fi went away meanwhile; let the system pick the route
+                }
+            }
             s.connect(new InetSocketAddress(host, Proto.TCP_PORT), 2_000);
             s.setTcpNoDelay(true);
             s.setKeepAlive(true);
@@ -448,9 +479,16 @@ public class ClientService extends Service {
         return result;
     }
 
-    private List<String> discover() {
+    private List<String> discover(Network wifi) {
         List<String> found = new ArrayList<>();
         try (DatagramSocket ds = new DatagramSocket()) {
+            if (wifi != null) {
+                try {
+                    wifi.bindSocket(ds);
+                } catch (IOException | RuntimeException e) {
+                    // Wi-Fi went away meanwhile; broadcast on whatever is up
+                }
+            }
             ds.setBroadcast(true);
             ds.setSoTimeout(300);
             byte[] q = Proto.DISCOVER.getBytes(StandardCharsets.UTF_8);
