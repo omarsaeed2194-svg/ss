@@ -1,7 +1,6 @@
 package app.wasla.client;
 
 import android.Manifest;
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -24,6 +23,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
+import app.wasla.WaslaActivity;
 import app.wasla.MainActivity;
 import app.wasla.Phones;
 import app.wasla.Prefs;
@@ -32,7 +32,7 @@ import app.wasla.core.Channel;
 import app.wasla.core.Json;
 
 /** The main phone's home screen: connection status, calls, messages, USSD. */
-public class ClientActivity extends Activity implements ClientService.Listener {
+public class ClientActivity extends WaslaActivity implements ClientService.Listener {
     private static final int REQ_PERMISSIONS = 1;
     private static final int REQ_CONTACT = 2;
 
@@ -312,7 +312,7 @@ public class ClientActivity extends Activity implements ClientService.Listener {
 
     private static String bars(int level) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 1; i <= 4; i++) sb.append(i <= level ? '▮' : '▯');
+        for (int i = 1; i <= 4; i++) sb.append(i <= level ? '●' : '○');
         return sb.toString();
     }
 }

@@ -1,6 +1,5 @@
 package app.wasla.client;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.LayoutInflater;
@@ -17,12 +16,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import app.wasla.WaslaActivity;
 import app.wasla.Phones;
 import app.wasla.R;
 import app.wasla.core.Json;
 
 /** The SIM phone's SMS, grouped into conversations, newest first. */
-public class ThreadsActivity extends Activity implements ClientService.Listener {
+public class ThreadsActivity extends WaslaActivity implements ClientService.Listener {
     private final List<JSONObject> threads = new ArrayList<>();
     private TextView empty;
     private Adapter adapter;

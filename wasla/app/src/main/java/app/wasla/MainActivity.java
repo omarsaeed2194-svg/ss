@@ -1,6 +1,5 @@
 package app.wasla;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 
@@ -8,7 +7,7 @@ import app.wasla.client.ClientActivity;
 import app.wasla.host.HostActivity;
 
 /** First screen: which of your two phones is this? */
-public class MainActivity extends Activity {
+public class MainActivity extends WaslaActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

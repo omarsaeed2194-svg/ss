@@ -1,6 +1,5 @@
 package app.wasla.client;
 
-import android.app.Activity;
 import android.app.NotificationManager;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -20,13 +19,14 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
+import app.wasla.WaslaActivity;
 import app.wasla.Notifs;
 import app.wasla.Phones;
 import app.wasla.R;
 import app.wasla.core.Json;
 
 /** One SMS conversation, sent and received through the SIM phone. */
-public class ConversationActivity extends Activity implements ClientService.Listener {
+public class ConversationActivity extends WaslaActivity implements ClientService.Listener {
     public static final String EXTRA_ADDRESS = "address";
 
     private final List<JSONObject> messages = new ArrayList<>(); // oldest first

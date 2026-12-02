@@ -1,6 +1,5 @@
 package app.wasla.host;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -19,12 +18,13 @@ import java.net.SocketException;
 import java.util.Collections;
 import java.util.List;
 
+import app.wasla.WaslaActivity;
 import app.wasla.MainActivity;
 import app.wasla.Prefs;
 import app.wasla.R;
 
 /** Screen on the SIM phone: shows the pairing code and whether the main phone is connected. */
-public class HostActivity extends Activity {
+public class HostActivity extends WaslaActivity {
     private static final int REQ_PERMISSIONS = 1;
 
     private TextView code;
