@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -367,7 +368,17 @@ public class HostService extends Service {
             closeQuietly(s);
             return;
         }
-        runSession(c, "بالواي فاي");
+        runSession(c, viaWifiDirect(s) ? "بالواي فاي المباشر" : "بالواي فاي");
+    }
+
+    /** True when the main phone reached us inside our Wi-Fi Direct group (a p2p interface). */
+    private static boolean viaWifiDirect(Socket s) {
+        try {
+            NetworkInterface ni = NetworkInterface.getByInetAddress(s.getLocalAddress());
+            return ni != null && ni.getName().startsWith("p2p");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private void serveBluetooth(BluetoothSocket s) {
