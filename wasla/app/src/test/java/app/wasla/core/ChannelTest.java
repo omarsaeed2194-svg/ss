@@ -12,9 +12,12 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.concurrent.ExecutionException;
@@ -65,6 +68,23 @@ public class ChannelTest {
 
         client.close();
         assertNull("closing one side ends the other cleanly", host.receive());
+    }
+
+    @Test
+    public void worksOverPlainStreamsLikeBluetooth() throws Exception {
+        PipedInputStream serverIn = new PipedInputStream(1 << 16);
+        PipedOutputStream clientOut = new PipedOutputStream(serverIn);
+        PipedInputStream clientIn = new PipedInputStream(1 << 16);
+        PipedOutputStream serverOut = new PipedOutputStream(clientIn);
+        Closeable link = () -> { };
+
+        Future<Channel> server = pool.submit(() -> Channel.serverHandshake(serverIn, serverOut, link, KEY));
+        Channel client = Channel.clientHandshake(clientIn, clientOut, link, KEY);
+        Channel host = server.get(5, TimeUnit.SECONDS);
+
+        Future<JSONObject> got = pool.submit(host::receive);
+        client.send(Json.of("sendSms", "to", "01001234567", "body", "رسالة بالبلوتوث"));
+        assertEquals("رسالة بالبلوتوث", got.get(5, TimeUnit.SECONDS).getString("body"));
     }
 
     @Test

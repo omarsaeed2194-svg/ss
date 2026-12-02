@@ -83,6 +83,15 @@ public final class Prefs {
         sp(c).edit().putString("last_host", host).apply();
     }
 
+    /** Bluetooth address of the SIM phone the last time it was reached over Bluetooth. */
+    public static String lastBluetooth(Context c) {
+        return sp(c).getString("last_bt", "");
+    }
+
+    public static void setLastBluetooth(Context c, String address) {
+        sp(c).edit().putString("last_bt", address).apply();
+    }
+
     /** Whether the background service should be running (restored after reboot). */
     public static boolean enabled(Context c) {
         return sp(c).getBoolean("enabled", false);

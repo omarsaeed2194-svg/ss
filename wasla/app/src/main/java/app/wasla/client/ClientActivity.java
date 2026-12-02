@@ -51,6 +51,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
     private Button permissions;
     private Button battery;
     private Button toggle;
+    private View btSettings;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,6 +72,9 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
         permissions = findViewById(R.id.permissions);
         battery = findViewById(R.id.battery);
         toggle = findViewById(R.id.toggle);
+        btSettings = findViewById(R.id.bt_settings);
+        btSettings.setOnClickListener(v -> openBluetoothSettings());
+        findViewById(R.id.setup_bt).setOnClickListener(v -> openBluetoothSettings());
 
         findViewById(R.id.connect).setOnClickListener(v -> savePairing());
         findViewById(R.id.setup_cancel).setOnClickListener(v -> showSetup(false));
@@ -217,6 +221,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
     private List<String> missingPermissions() {
         List<String> wanted = new ArrayList<>();
         wanted.add(Manifest.permission.READ_CONTACTS);
+        if (Build.VERSION.SDK_INT >= 31) wanted.add(Manifest.permission.BLUETOOTH_CONNECT);
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS);
         List<String> missing = new ArrayList<>();
         for (String p : wanted) {
@@ -234,6 +239,14 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
     public void onRequestPermissionsResult(int requestCode, String[] perms, int[] results) {
         super.onRequestPermissionsResult(requestCode, perms, results);
         refresh();
+    }
+
+    private void openBluetoothSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "مفيش بلوتوث على الموبايل ده", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void askBatteryExemption() {
@@ -254,7 +267,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
         JSONObject st = ClientService.hostStatus();
         switch (running ? ClientService.state() : ClientService.OFF) {
             case ClientService.CONNECTED:
-                connState.setText("✅ متصلة بموبايل الشريحة");
+                connState.setText("✅ متصلة بموبايل الشريحة " + (ClientService.viaBluetooth() ? "بالبلوتوث" : "بالواي فاي"));
                 hostInfo.setText(describe(st));
                 break;
             case ClientService.WRONG_CODE:
@@ -263,7 +276,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
                 break;
             case ClientService.SEARCHING:
                 connState.setText("🔎 بدوّر على موبايل الشريحة…");
-                hostInfo.setText("اتأكد إن «وصلة» شغالة عليه، وإن الموبايل ده متوصل على الهوت سبوت بتاعه (أو على نفس الواي فاي).");
+                hostInfo.setText("اتأكد إن «وصلة» شغالة عليه، وإن الموبايلين متعملهم اقتران بالبلوتوث والبلوتوث مفتوح في الاتنين، أو إن الموبايل ده على الهوت سبوت بتاعه.");
                 break;
             default:
                 connState.setText("⏸ وصلة متوقفة");
@@ -282,6 +295,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
             callAnswer.setVisibility(ringing ? View.VISIBLE : View.GONE);
         }
 
+        btSettings.setVisibility(ClientService.state() == ClientService.CONNECTED ? View.GONE : View.VISIBLE);
         permissions.setVisibility(missingPermissions().isEmpty() ? View.GONE : View.VISIBLE);
         PowerManager pm = getSystemService(PowerManager.class);
         battery.setVisibility(pm.isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);

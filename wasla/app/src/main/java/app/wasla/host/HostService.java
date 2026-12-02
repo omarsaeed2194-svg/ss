@@ -6,6 +6,10 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -60,7 +64,8 @@ import app.wasla.core.Json;
 import app.wasla.core.Proto;
 
 /**
- * Runs on the phone that holds the SIM. Waits for the main phone on the local network, forwards
+ * Runs on the phone that holds the SIM. Waits for the main phone over Bluetooth and on the local
+ * network (hotspot or the same Wi-Fi), forwards
  * incoming SMS and calls to it, and carries out what it asks for: send SMS, dial, answer, hang
  * up, run a USSD code.
  */
@@ -74,6 +79,7 @@ public class HostService extends Service {
     private static volatile HostService instance;
     private static volatile String peer;
     private static volatile String lastError;
+    private static volatile String bluetoothStatus = "";
     private static final List<Runnable> WATCHERS = new CopyOnWriteArrayList<>();
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -84,6 +90,8 @@ public class HostService extends Service {
     private volatile Channel active;
     private volatile ServerSocket server;
     private volatile DatagramSocket udp;
+    private volatile BluetoothServerSocket bluetoothServer;
+    private final Object bluetoothWake = new Object();
     private volatile byte[] pairingKey;
     private PowerManager.WakeLock eventLock;
     private WifiManager.MulticastLock multicastLock;
@@ -129,9 +137,14 @@ public class HostService extends Service {
         return instance != null;
     }
 
-    /** Address of the connected main phone, or null. */
+    /** How the main phone is connected ("بالبلوتوث", "بالواي فاي"), or null. */
     public static String peer() {
         return peer;
+    }
+
+    /** One line about the Bluetooth link, for the screen. */
+    public static String bluetoothStatus() {
+        return bluetoothStatus;
     }
 
     public static String lastError() {
@@ -155,6 +168,7 @@ public class HostService extends Service {
                 Manifest.permission.READ_CALL_LOG,
                 Manifest.permission.CALL_PHONE,
                 Manifest.permission.ANSWER_PHONE_CALLS));
+        if (Build.VERSION.SDK_INT >= 31) p.add(Manifest.permission.BLUETOOTH_CONNECT);
         if (Build.VERSION.SDK_INT >= 33) p.add(Manifest.permission.POST_NOTIFICATIONS);
         return p;
     }
@@ -195,6 +209,7 @@ public class HostService extends Service {
 
         new Thread(this::serverLoop, "wasla-server").start();
         new Thread(this::discoveryLoop, "wasla-discovery").start();
+        new Thread(this::bluetoothLoop, "wasla-bluetooth").start();
         main.postDelayed(statusTick, 60_000);
         changed();
     }
@@ -225,6 +240,10 @@ public class HostService extends Service {
         }
         closeQuietly(server);
         closeQuietly(udp);
+        closeQuietly(bluetoothServer);
+        synchronized (bluetoothWake) {
+            bluetoothWake.notifyAll();
+        }
         Channel c = active;
         if (c != null) c.close();
         active = null;
@@ -249,7 +268,7 @@ public class HostService extends Service {
     }
 
     private Notification buildNotification() {
-        String text = peer != null ? "متصلة بموبايلك الأساسي ✓" : "مستنية موبايلك الأساسي يتوصل…";
+        String text = peer != null ? "متصلة بموبايلك الأساسي " + peer + " ✓" : "مستنية موبايلك الأساسي يتوصل…";
         return Notifs.service(this, HostActivity.class, HostService.class, ACTION_STOP,
                 "وصلة — موبايل الشريحة", text);
     }
@@ -311,6 +330,9 @@ public class HostService extends Service {
             s.setTcpNoDelay(true);
             s.setKeepAlive(true);
             c = Channel.serverHandshake(s, pairingKey);
+            // The main phone pings every 25 s while it is awake. When it sleeps we keep the
+            // connection: any event we push wakes it up. Dead links are cleaned up after 30 min.
+            s.setSoTimeout(30 * 60_000);
         } catch (Channel.AuthException e) {
             recordFailure();
             closeQuietly(s);
@@ -319,22 +341,48 @@ public class HostService extends Service {
             closeQuietly(s);
             return;
         }
+        runSession(c, "بالواي فاي");
+    }
 
+    private void serveBluetooth(BluetoothSocket s) {
+        if (lockedOut()) {
+            closeQuietly(s);
+            return;
+        }
+        // Bluetooth sockets have no read timeout, so a stalled handshake is cut off by hand.
+        Runnable stalled = () -> closeQuietly(s);
+        main.postDelayed(stalled, 15_000);
+        Channel c;
+        try {
+            c = Channel.serverHandshake(s.getInputStream(), s.getOutputStream(), s, pairingKey);
+        } catch (Channel.AuthException e) {
+            recordFailure();
+            closeQuietly(s);
+            return;
+        } catch (IOException e) {
+            closeQuietly(s);
+            return;
+        } finally {
+            main.removeCallbacks(stalled);
+        }
+        // A Bluetooth link that drops (phones too far apart) ends receive() with an error.
+        runSession(c, "بالبلوتوث");
+    }
+
+    /** Makes {@code c} the main phone's connection and serves it until it ends. */
+    private void runSession(Channel c, String via) {
         Channel previous;
         synchronized (activeLock) {
             previous = active;
             active = c;
         }
         if (previous != null) previous.close();
-        peer = s.getInetAddress().getHostAddress();
+        peer = via;
         lastError = null;
         changed();
         main.post(this::sendStatus);
 
         try {
-            // The main phone pings every 25 s while it is awake. When it sleeps we keep the
-            // connection: any event we push wakes it up. Dead links are cleaned up after 30 min.
-            s.setSoTimeout(30 * 60_000);
             JSONObject m;
             while (running && (m = c.receive()) != null) handle(c, m);
         } catch (IOException ignored) {
@@ -349,6 +397,62 @@ public class HostService extends Service {
             if (wasActive) {
                 peer = null;
                 changed();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Bluetooth
+
+    private void setBluetoothStatus(String status) {
+        if (!status.equals(bluetoothStatus)) {
+            bluetoothStatus = status;
+            changed();
+        }
+    }
+
+    private void bluetoothIdle(long ms) {
+        synchronized (bluetoothWake) {
+            try {
+                bluetoothWake.wait(ms);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Waits for the main phone over Bluetooth, so the two phones work with no hotspot at all. */
+    private void bluetoothLoop() {
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null) {
+            setBluetoothStatus("الموبايل ده ما فيهوش بلوتوث");
+            return;
+        }
+        while (running) {
+            if (Build.VERSION.SDK_INT >= 31 && !has(Manifest.permission.BLUETOOTH_CONNECT)) {
+                setBluetoothStatus("⚠️ محتاجة إذن «الأجهزة القريبة» عشان البلوتوث");
+                bluetoothIdle(10_000);
+                continue;
+            }
+            try {
+                if (!adapter.isEnabled()) {
+                    setBluetoothStatus("البلوتوث مقفول — افتحه لو عايز تتوصل من غير هوت سبوت");
+                    bluetoothIdle(10_000);
+                    continue;
+                }
+                BluetoothServerSocket ss = adapter.listenUsingInsecureRfcommWithServiceRecord(
+                        Proto.BT_NAME, Proto.BT_UUID);
+                bluetoothServer = ss;
+                setBluetoothStatus("البلوتوث شغال ✓");
+                while (running) {
+                    BluetoothSocket s = ss.accept();
+                    new Thread(() -> serveBluetooth(s), "wasla-bt-peer").start();
+                }
+            } catch (IOException | SecurityException e) {
+                // Bluetooth was turned off or the permission was taken away; try again shortly
+                closeQuietly(bluetoothServer);
+                bluetoothServer = null;
+                if (running) bluetoothIdle(5_000);
             }
         }
     }

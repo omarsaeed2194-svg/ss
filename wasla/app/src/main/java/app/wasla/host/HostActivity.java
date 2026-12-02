@@ -54,6 +54,7 @@ public class HostActivity extends WaslaActivity {
         permissions.setOnClickListener(v -> askPermissions());
         battery.setOnClickListener(v -> askBatteryExemption());
         findViewById(R.id.hotspot).setOnClickListener(v -> openHotspotSettings());
+        findViewById(R.id.bt_settings).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         findViewById(R.id.new_code).setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setMessage("لو عملت كود جديد، لازم تكتبه تاني على موبايلك الأساسي. نكمّل؟")
                 .setPositiveButton("أيوه", (d, w) -> {
@@ -145,17 +146,19 @@ public class HostActivity extends WaslaActivity {
         boolean running = HostService.isRunning();
         String peer = HostService.peer();
         if (!running) status.setText("⏸ وصلة متوقفة");
-        else if (peer != null) status.setText("✅ موبايلك الأساسي متصل");
+        else if (peer != null) status.setText("✅ موبايلك الأساسي متصل " + peer);
         else status.setText("⏳ شغالة ومستنية موبايلك الأساسي");
 
         StringBuilder sb = new StringBuilder();
         String error = HostService.lastError();
         if (error != null) sb.append("⚠️ ").append(error).append("\n\n");
+        String bluetooth = HostService.bluetoothStatus();
+        if (running && !bluetooth.isEmpty()) sb.append("🔵 ").append(bluetooth).append("\n\n");
         String ips = localAddresses();
         if (!ips.isEmpty()) {
-            sb.append("لو موبايلك الأساسي مالقاهاش لوحده، اكتب العنوان ده عنده:\n").append(ips);
+            sb.append("📶 على الواي فاي: لو موبايلك الأساسي مالقاهاش لوحده، اكتب العنوان ده عنده:\n").append(ips);
         } else {
-            sb.append("الموبايل ده مش متوصل بأي شبكة. شغّل نقطة الاتصال (Hotspot).");
+            sb.append("📶 مفيش واي فاي ولا هوت سبوت — مش مشكلة لو هتستخدم البلوتوث.");
         }
         details.setText(sb.toString().trim());
 

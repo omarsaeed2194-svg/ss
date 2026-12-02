@@ -1,10 +1,19 @@
 package app.wasla.client;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -17,10 +26,12 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -56,8 +67,8 @@ import app.wasla.core.Json;
 import app.wasla.core.Proto;
 
 /**
- * Runs on the main phone. Finds the SIM phone on the hotspot (or the same Wi-Fi), keeps an
- * encrypted connection to it, and turns its SMS and calls into notifications here.
+ * Runs on the main phone. Finds the SIM phone on its hotspot, the same Wi-Fi, or over Bluetooth,
+ * keeps an encrypted connection to it, and turns its SMS and calls into notifications here.
  */
 public class ClientService extends Service {
     public static final String ACTION_STOP = "app.wasla.client.STOP";
@@ -75,6 +86,7 @@ public class ClientService extends Service {
     private static volatile ClientService instance;
     private static volatile int state = OFF;
     private static volatile String hostAddress;
+    private static volatile boolean viaBluetooth;
     private static volatile JSONObject hostStatus;
     private static volatile String callState = "idle";
     private static volatile String callNumber = "";
@@ -87,6 +99,7 @@ public class ClientService extends Service {
     private final Object wake = new Object();
     private volatile boolean running;
     private volatile Channel channel;
+    private volatile long lastHeard; // SystemClock.uptimeMillis() of the last message
     private PowerManager.WakeLock eventLock;
     private ConnectivityManager.NetworkCallback networkCallback;
     private final Map<String, Long> seenSms = new LinkedHashMap<>();
@@ -97,6 +110,10 @@ public class ClientService extends Service {
         @Override
         public void run() {
             send(Json.of("ping"));
+            // Bluetooth sockets have no read timeout: drop a link that stayed silent for 80 s of
+            // awake time (uptime does not count deep sleep, like a socket timeout).
+            Channel c = channel;
+            if (c != null && viaBluetooth && SystemClock.uptimeMillis() - lastHeard > 80_000) c.close();
             main.postDelayed(this, 25_000);
         }
     };
@@ -130,6 +147,11 @@ public class ClientService extends Service {
 
     public static String hostAddress() {
         return hostAddress;
+    }
+
+    /** True when connected to the SIM phone over Bluetooth rather than Wi-Fi. */
+    public static boolean viaBluetooth() {
+        return viaBluetooth;
     }
 
     public static JSONObject hostStatus() {
@@ -215,6 +237,10 @@ public class ClientService extends Service {
             networkCallback = null;
         }
 
+        IntentFilter bt = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bluetoothChanged, bt, RECEIVER_EXPORTED);
+        else registerReceiver(bluetoothChanged, bt);
+
         new Thread(this::runLoop, "wasla-client").start();
         main.postDelayed(pinger, 25_000);
     }
@@ -243,6 +269,11 @@ public class ClientService extends Service {
                 // already gone
             }
         }
+        try {
+            unregisterReceiver(bluetoothChanged);
+        } catch (IllegalArgumentException ignored) {
+            // was not registered
+        }
         out.shutdownNow();
         state = OFF;
         hostStatus = null;
@@ -262,12 +293,13 @@ public class ClientService extends Service {
             case CONNECTED: {
                 JSONObject st = hostStatus;
                 int battery = st == null ? -1 : st.optInt("battery", -1);
-                return "متصلة بموبايل الشريحة ✓" + (battery >= 0 ? "  🔋" + battery + "%" : "");
+                return "متصلة بموبايل الشريحة " + (viaBluetooth ? "بالبلوتوث" : "بالواي فاي") + " ✓"
+                        + (battery >= 0 ? "  🔋" + battery + "%" : "");
             }
             case WRONG_CODE:
                 return "كود الربط غلط — افتح وصلة واكتبه تاني";
             default:
-                return "بتدوّر على موبايل الشريحة… اتأكد إنك متوصل على الهوت سبوت بتاعه";
+                return "بتدوّر على موبايل الشريحة… بالبلوتوث أو الواي فاي";
         }
     }
 
@@ -327,6 +359,13 @@ public class ClientService extends Service {
         }
     }
 
+    private final BroadcastReceiver bluetoothChanged = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) kick(false);
+        }
+    };
+
     private void runLoop() {
         long backoff = 2_000;
         while (running) {
@@ -339,43 +378,38 @@ public class ClientService extends Service {
             byte[] key = Prefs.pairingKey(code);
             if (state != WRONG_CODE) setState(SEARCHING);
 
-            Socket s = findHost();
-            if (s == null) {
+            Channel c;
+            try {
+                c = connect(key);
+            } catch (Channel.AuthException e) {
+                setState(WRONG_CODE);
+                pause(30_000);
+                continue;
+            }
+            if (c == null) {
                 pause(backoff);
-                backoff = Math.min(backoff * 2, 30_000);
+                backoff = Math.min(backoff * 2, 20_000);
                 continue;
             }
 
-            boolean wrongCode = false;
+            channel = c;
+            backoff = 2_000;
+            lastHeard = SystemClock.uptimeMillis();
+            setState(CONNECTED);
+            send(Json.of("sync", "since", Prefs.lastSync(this)));
+            send(Json.of("getSms", "limit", 300));
             try {
-                Channel c = Channel.clientHandshake(s, key);
-                channel = c;
-                backoff = 2_000;
-                hostAddress = s.getInetAddress().getHostAddress();
-                Prefs.setLastHost(this, hostAddress);
-                setState(CONNECTED);
-                send(Json.of("sync", "since", Prefs.lastSync(this)));
-                send(Json.of("getSms", "limit", 300));
-                // We ping every 25 s; silence for 80 s means the SIM phone is gone.
-                s.setSoTimeout(80_000);
                 JSONObject m;
                 while (running && (m = c.receive()) != null) {
+                    lastHeard = SystemClock.uptimeMillis();
                     eventLock.acquire(5_000);
                     handle(m);
                 }
-            } catch (Channel.AuthException e) {
-                wrongCode = true;
             } catch (IOException e) {
-                // disconnected; search again
+                // disconnected (or a damaged frame); search again
             } finally {
-                Channel c = channel;
                 channel = null;
-                if (c != null) c.close();
-                try {
-                    s.close();
-                } catch (IOException ignored) {
-                    // already closed
-                }
+                c.close();
             }
 
             if (!"idle".equals(callState)) {
@@ -383,13 +417,100 @@ public class ClientService extends Service {
                 Notifs.cancelCall(this);
             }
             if (!running) break;
-            if (wrongCode) {
-                setState(WRONG_CODE);
-                pause(30_000);
-            } else {
-                setState(SEARCHING);
-                pause(1_000);
+            setState(SEARCHING);
+            pause(1_000);
+        }
+    }
+
+    /**
+     * Finds the SIM phone and runs the handshake: Wi-Fi first (hotspot or the same network),
+     * then Bluetooth. Returns null when it is nowhere to be found.
+     *
+     * @throws Channel.AuthException when the SIM phone answered but the pairing code is wrong
+     */
+    private Channel connect(byte[] key) throws Channel.AuthException {
+        Socket s = findHost();
+        if (s != null) {
+            try {
+                Channel c = Channel.clientHandshake(s, key);
+                // We ping every 25 s; silence for 80 s means the SIM phone is gone.
+                s.setSoTimeout(80_000);
+                hostAddress = s.getInetAddress().getHostAddress();
+                viaBluetooth = false;
+                Prefs.setLastHost(this, hostAddress);
+                return c;
+            } catch (Channel.AuthException e) {
+                closeQuietly(s);
+                throw e;
+            } catch (IOException e) {
+                closeQuietly(s);
             }
+        }
+        return connectBluetooth(key);
+    }
+
+    /**
+     * Tries the phones paired with this one over Bluetooth, the last one that worked first.
+     * The SIM phone answers on Wasla's Bluetooth service; other phones simply refuse.
+     */
+    private Channel connectBluetooth(byte[] key) throws Channel.AuthException {
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null) return null;
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        List<BluetoothDevice> phones = new ArrayList<>();
+        try {
+            if (!adapter.isEnabled()) return null;
+            String last = Prefs.lastBluetooth(this);
+            for (BluetoothDevice d : adapter.getBondedDevices()) {
+                BluetoothClass cls = d.getBluetoothClass();
+                if (cls != null && cls.getMajorDeviceClass() != BluetoothClass.Device.Major.PHONE) continue;
+                if (d.getAddress().equals(last)) phones.add(0, d);
+                else phones.add(d);
+            }
+        } catch (SecurityException e) {
+            return null;
+        }
+
+        for (BluetoothDevice d : phones) {
+            if (!running) return null;
+            BluetoothSocket s = null;
+            try {
+                s = d.createInsecureRfcommSocketToServiceRecord(Proto.BT_UUID);
+                s.connect();
+                BluetoothSocket link = s;
+                Runnable stalled = () -> closeQuietly(link); // no read timeout on Bluetooth
+                main.postDelayed(stalled, 15_000);
+                Channel c;
+                try {
+                    c = Channel.clientHandshake(s.getInputStream(), s.getOutputStream(), s, key);
+                } finally {
+                    main.removeCallbacks(stalled);
+                }
+                String name = d.getName();
+                hostAddress = name == null || name.isEmpty() ? d.getAddress() : name;
+                viaBluetooth = true;
+                Prefs.setLastBluetooth(this, d.getAddress());
+                return c;
+            } catch (Channel.AuthException e) {
+                closeQuietly(s);
+                throw e;
+            } catch (IOException | SecurityException e) {
+                closeQuietly(s); // not running Wasla, out of range, or Bluetooth went off
+            }
+        }
+        return null;
+    }
+
+    private static void closeQuietly(Closeable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (IOException ignored) {
+            // already closed
         }
     }
 
@@ -410,6 +531,7 @@ public class ClientService extends Service {
             Socket s = tryConnect(wifi, h);
             if (s != null) return s;
         }
+        if (wifi == null) return null; // no Wi-Fi: nothing to broadcast on, Bluetooth is next
         for (String h : discover(wifi)) { // same home Wi-Fi: ask the network
             if (candidates.contains(h)) continue;
             Socket s = tryConnect(wifi, h);

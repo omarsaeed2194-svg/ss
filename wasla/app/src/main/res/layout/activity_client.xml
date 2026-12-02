@@ -30,7 +30,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="4dp"
-                android:text="١. نزّل «وصلة» على موبايل الشريحة واختار «اللي فيه الشريحة».\n٢. شغّل منه نقطة الاتصال (Hotspot)، ووصّل الموبايل ده عليها من الواي فاي.\n٣. اكتب هنا كود الربط اللي ظاهر هناك:"
+                android:text="١. نزّل «وصلة» على موبايل الشريحة واختار «اللي فيه الشريحة».\n٢. اربط الموبايلين ببعض بطريقة من دول:\n   • بالبلوتوث (من غير هوت سبوت): افتح البلوتوث في الاتنين واعمل اقتران (Pair) بينهم مرة واحدة.\n   • أو وصّل الموبايل ده على الهوت سبوت بتاع موبايل الشريحة.\n٣. اكتب هنا كود الربط اللي ظاهر هناك:"
                 android:textSize="15sp" />
 
             <EditText
@@ -55,6 +55,13 @@
                 android:importantForAutofill="no"
                 android:inputType="textUri"
                 android:textDirection="ltr" />
+
+            <Button
+                android:id="@+id/setup_bt"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🔵 افتح إعدادات البلوتوث للاقتران" />
 
             <Button
                 android:id="@+id/connect"
@@ -139,6 +146,14 @@
                         android:text="إنهاء / رفض" />
                 </LinearLayout>
             </LinearLayout>
+
+            <Button
+                android:id="@+id/bt_settings"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🔵 إعدادات البلوتوث (اقتران الموبايلين)"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/open_messages"
@@ -235,7 +250,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="⚠️ اسمح بالإشعارات والأسماء" />
+                android:text="⚠️ اسمح بالإشعارات والأسماء والبلوتوث" />
 
             <Button
                 android:id="@+id/battery"

@@ -10,6 +10,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Encrypted, mutually authenticated message pipe between the SIM phone (server) and the
- * main phone (client).
+ * main phone (client). It runs over any byte stream: a Wi-Fi socket or a Bluetooth socket.
  *
  * <p>Both phones know the pairing code shown on the SIM phone. The handshake proves knowledge
  * of that code in both directions without ever sending it, then derives a fresh AES-256-GCM key
@@ -60,7 +62,7 @@ public final class Channel implements Closeable {
         }
     }
 
-    private final Socket socket;
+    private final Closeable link;
     private final DataInputStream in;
     private final DataOutputStream out;
     private final SecretKeySpec key;
@@ -69,9 +71,9 @@ public final class Channel implements Closeable {
     private long sendCounter;
     private long lastRecvCounter = -1;
 
-    private Channel(Socket socket, DataInputStream in, DataOutputStream out, byte[] sessionKey,
+    private Channel(Closeable link, DataInputStream in, DataOutputStream out, byte[] sessionKey,
                     boolean server) {
-        this.socket = socket;
+        this.link = link;
         this.in = in;
         this.out = out;
         this.key = new SecretKeySpec(sessionKey, "AES");
@@ -111,11 +113,22 @@ public final class Channel implements Closeable {
 
     // ---------------------------------------------------------------- handshake
 
-    /** Runs the SIM-phone side of the handshake on a freshly accepted socket. */
+    /** Runs the SIM-phone side of the handshake on a freshly accepted Wi-Fi socket. */
     public static Channel serverHandshake(Socket s, byte[] pairingKey) throws IOException {
         s.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
-        DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+        Channel c = serverHandshake(s.getInputStream(), s.getOutputStream(), s, pairingKey);
+        s.setSoTimeout(0);
+        return c;
+    }
+
+    /**
+     * Runs the SIM-phone side of the handshake on any stream pair. Streams without a read
+     * timeout (Bluetooth) need the caller to close {@code link} if the handshake stalls.
+     */
+    public static Channel serverHandshake(InputStream rawIn, OutputStream rawOut, Closeable link,
+                                          byte[] pairingKey) throws IOException {
+        DataInputStream in = new DataInputStream(new BufferedInputStream(rawIn));
+        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(rawOut));
 
         byte[] serverNonce = random(NONCE_LEN);
         writeJson(out, Json.of("hello", "v", VERSION, "n", b64(serverNonce)));
@@ -130,15 +143,25 @@ public final class Channel implements Closeable {
             throw new AuthException("wrong pairing code");
         }
         writeJson(out, Json.of("ok", "m", b64(hmac(pairingKey, "S", serverNonce, clientNonce))));
-        s.setSoTimeout(0);
-        return new Channel(s, in, out, hmac(pairingKey, "K", serverNonce, clientNonce), true);
+        return new Channel(link, in, out, hmac(pairingKey, "K", serverNonce, clientNonce), true);
     }
 
-    /** Runs the main-phone side of the handshake on a freshly connected socket. */
+    /** Runs the main-phone side of the handshake on a freshly connected Wi-Fi socket. */
     public static Channel clientHandshake(Socket s, byte[] pairingKey) throws IOException {
         s.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
-        DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+        Channel c = clientHandshake(s.getInputStream(), s.getOutputStream(), s, pairingKey);
+        s.setSoTimeout(0);
+        return c;
+    }
+
+    /**
+     * Runs the main-phone side of the handshake on any stream pair. Streams without a read
+     * timeout (Bluetooth) need the caller to close {@code link} if the handshake stalls.
+     */
+    public static Channel clientHandshake(InputStream rawIn, OutputStream rawOut, Closeable link,
+                                          byte[] pairingKey) throws IOException {
+        DataInputStream in = new DataInputStream(new BufferedInputStream(rawIn));
+        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(rawOut));
 
         JSONObject hello = readJson(in);
         if (!"hello".equals(hello.optString("t"))) throw new IOException("not a Wasla phone");
@@ -157,8 +180,7 @@ public final class Channel implements Closeable {
                 hmac(pairingKey, "S", serverNonce, clientNonce))) {
             throw new AuthException("the other phone does not know the pairing code");
         }
-        s.setSoTimeout(0);
-        return new Channel(s, in, out, hmac(pairingKey, "K", serverNonce, clientNonce), false);
+        return new Channel(link, in, out, hmac(pairingKey, "K", serverNonce, clientNonce), false);
     }
 
     // ---------------------------------------------------------------- messages
@@ -205,14 +227,10 @@ public final class Channel implements Closeable {
         }
     }
 
-    public Socket socket() {
-        return socket;
-    }
-
     @Override
     public void close() {
         try {
-            socket.close();
+            link.close();
         } catch (IOException ignored) {
             // already closed
         }
