@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#3FB89B</color>
+    <color name="primary_dark">#095C4B</color>
+    <color name="card_bg">#1E2624</color>
+    <color name="card_stroke">#2E3936</color>
+    <color name="call_bg">#173A31</color>
+    <color name="bubble_in">#2B3331</color>
+    <color name="bubble_out">#1F4D40</color>
+    <color name="muted">#A3AFAC</color>
+</resources>

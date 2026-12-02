@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.wasla'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.wasla'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Release builds are signed with the keystore named in WASLA_KEYSTORE (kept outside the repo).
+    // Without it they fall back to the debug key, which is fine for installing on your own phones.
+    signingConfigs {
+        release {
+            def ks = System.getenv('WASLA_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('WASLA_KEYSTORE_PASSWORD')
+                keyAlias 'wasla'
+                keyPassword System.getenv('WASLA_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('WASLA_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        disable 'HardcodedText', 'SetTextI18n', 'BatteryLife'
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    // Android ships org.json; plain JVM unit tests need a real copy.
+    testImplementation 'org.json:json:20240303'
+}
