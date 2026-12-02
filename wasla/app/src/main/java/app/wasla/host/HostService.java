@@ -19,6 +19,7 @@ import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
+import android.net.wifi.p2p.WifiP2pGroup;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +28,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.CallLog;
+import android.util.Log;
 import android.provider.Telephony;
 import android.telecom.TelecomManager;
 import android.telephony.SignalStrength;
@@ -59,9 +61,11 @@ import java.util.concurrent.RejectedExecutionException;
 
 import app.wasla.Notifs;
 import app.wasla.Prefs;
+import app.wasla.WifiDirect;
 import app.wasla.core.Channel;
 import app.wasla.core.Json;
 import app.wasla.core.Proto;
+import app.wasla.core.WifiDirectIds;
 
 /**
  * Runs on the phone that holds the SIM. Waits for the main phone over Bluetooth and on the local
@@ -75,11 +79,13 @@ public class HostService extends Service {
     private static final String RINGING = TelephonyManager.EXTRA_STATE_RINGING;
     private static final String OFFHOOK = TelephonyManager.EXTRA_STATE_OFFHOOK;
     private static final String IDLE = TelephonyManager.EXTRA_STATE_IDLE;
+    private static final String TAG = "Wasla";
 
     private static volatile HostService instance;
     private static volatile String peer;
     private static volatile String lastError;
     private static volatile String bluetoothStatus = "";
+    private static volatile String wifiDirectStatus = "";
     private static final List<Runnable> WATCHERS = new CopyOnWriteArrayList<>();
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -92,6 +98,7 @@ public class HostService extends Service {
     private volatile DatagramSocket udp;
     private volatile BluetoothServerSocket bluetoothServer;
     private final Object bluetoothWake = new Object();
+    private final Object wifiDirectWake = new Object();
     private volatile byte[] pairingKey;
     private PowerManager.WakeLock eventLock;
     private WifiManager.MulticastLock multicastLock;
@@ -145,6 +152,21 @@ public class HostService extends Service {
     /** One line about the Bluetooth link, for the screen. */
     public static String bluetoothStatus() {
         return bluetoothStatus;
+    }
+
+    /** One line about the Wi-Fi Direct group, or "" when it is switched off. */
+    public static String wifiDirectStatus() {
+        return wifiDirectStatus;
+    }
+
+    /** Applies a change to the Wi-Fi Direct switch right away. */
+    public static void wifiDirectChanged() {
+        HostService s = instance;
+        if (s != null) {
+            synchronized (s.wifiDirectWake) {
+                s.wifiDirectWake.notifyAll();
+            }
+        }
     }
 
     public static String lastError() {
@@ -210,6 +232,7 @@ public class HostService extends Service {
         new Thread(this::serverLoop, "wasla-server").start();
         new Thread(this::discoveryLoop, "wasla-discovery").start();
         new Thread(this::bluetoothLoop, "wasla-bluetooth").start();
+        new Thread(this::wifiDirectLoop, "wasla-wifi-direct").start();
         main.postDelayed(statusTick, 60_000);
         changed();
     }
@@ -243,6 +266,9 @@ public class HostService extends Service {
         closeQuietly(bluetoothServer);
         synchronized (bluetoothWake) {
             bluetoothWake.notifyAll();
+        }
+        synchronized (wifiDirectWake) {
+            wifiDirectWake.notifyAll(); // the loop closes our Wi-Fi Direct group on its way out
         }
         Channel c = active;
         if (c != null) c.close();
@@ -402,6 +428,61 @@ public class HostService extends Service {
     }
 
     // ---------------------------------------------------------------- Bluetooth
+
+    // ---------------------------------------------------------------- Wi-Fi Direct
+
+    /**
+     * Keeps a private Wi-Fi Direct group up while the switch is on, so the main phone can reach
+     * us with no hotspot, no Bluetooth and no internet. The main phone then connects over TCP to
+     * our address in that group, exactly as on a hotspot.
+     */
+    private void wifiDirectLoop() {
+        WifiDirect wd = WifiDirect.open(this);
+        boolean ours = false;
+        while (running) {
+            String status;
+            if (!Prefs.wifiDirect(this)) {
+                if (ours) wd.leave();
+                ours = false;
+                status = "";
+            } else if (wd == null) {
+                status = "الموبايل ده ما بيدعمش الواي فاي المباشر (محتاج أندرويد ١٠ أو أحدث)";
+            } else if (!WifiDirect.permitted(this)) {
+                status = "⚠️ محتاجة إذن «الأجهزة القريبة» عشان الواي فاي المباشر";
+            } else if (!WifiDirect.wifiOn(this)) {
+                status = "افتح الواي فاي (مش لازم تتوصل بأي شبكة) عشان الواي فاي المباشر يشتغل";
+            } else {
+                byte[] key = Prefs.pairingKey(Prefs.hostCode(this));
+                String name = WifiDirectIds.networkName(key);
+                WifiP2pGroup group = wd.groupInfo();
+                if (group != null && group.isGroupOwner() && name.equals(group.getNetworkName())) {
+                    ours = true;
+                } else {
+                    int r = wd.createGroup(name, WifiDirectIds.passphrase(key));
+                    ours = r == WifiDirect.OK;
+                    if (!ours) Log.w(TAG, "Wi-Fi Direct group failed: " + r);
+                }
+                status = ours ? "الواي فاي المباشر شغال ✓"
+                        : "⚠️ الواي فاي المباشر ما اشتغلش — لو الهوت سبوت شغال اقفله. هحاول تاني.";
+            }
+            if (!status.equals(wifiDirectStatus)) {
+                wifiDirectStatus = status;
+                changed();
+            }
+            synchronized (wifiDirectWake) {
+                try {
+                    if (running) wifiDirectWake.wait(30_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        if (wd != null) {
+            if (ours) wd.leave();
+            wd.close();
+        }
+        wifiDirectStatus = "";
+    }
 
     private void setBluetoothStatus(String status) {
         if (!status.equals(bluetoothStatus)) {

@@ -22,10 +22,12 @@ import app.wasla.WaslaActivity;
 import app.wasla.MainActivity;
 import app.wasla.Prefs;
 import app.wasla.R;
+import app.wasla.WifiDirect;
 
 /** Screen on the SIM phone: shows the pairing code and whether the main phone is connected. */
 public class HostActivity extends WaslaActivity {
     private static final int REQ_PERMISSIONS = 1;
+    private static final int REQ_WIFI_DIRECT = 2;
 
     private TextView code;
     private TextView status;
@@ -33,6 +35,7 @@ public class HostActivity extends WaslaActivity {
     private Button toggle;
     private Button permissions;
     private Button battery;
+    private Button wifiDirect;
     private final Runnable refresh = this::refresh;
 
     @Override
@@ -45,6 +48,17 @@ public class HostActivity extends WaslaActivity {
         toggle = findViewById(R.id.toggle);
         permissions = findViewById(R.id.permissions);
         battery = findViewById(R.id.battery);
+        wifiDirect = findViewById(R.id.wifi_direct);
+        wifiDirect.setVisibility(WifiDirect.supported(this) ? View.VISIBLE : View.GONE);
+        wifiDirect.setOnClickListener(v -> {
+            boolean on = !Prefs.wifiDirect(this);
+            Prefs.setWifiDirect(this, on);
+            if (on && !WifiDirect.permitted(this)) {
+                requestPermissions(new String[]{WifiDirect.permission()}, REQ_WIFI_DIRECT);
+            }
+            HostService.wifiDirectChanged();
+            refresh();
+        });
 
         toggle.setOnClickListener(v -> {
             if (HostService.isRunning()) HostService.stop(this);
@@ -105,6 +119,11 @@ public class HostActivity extends WaslaActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] perms, int[] results) {
         super.onRequestPermissionsResult(requestCode, perms, results);
+        if (requestCode == REQ_WIFI_DIRECT) {
+            HostService.wifiDirectChanged();
+            refresh();
+            return;
+        }
         if (!HostService.isRunning()) HostService.start(this);
         refresh();
         if (!HostService.missingPermissions(this).isEmpty()) {
@@ -152,6 +171,8 @@ public class HostActivity extends WaslaActivity {
         StringBuilder sb = new StringBuilder();
         String error = HostService.lastError();
         if (error != null) sb.append("⚠️ ").append(error).append("\n\n");
+        String direct = HostService.wifiDirectStatus();
+        if (running && !direct.isEmpty()) sb.append("📡 ").append(direct).append("\n\n");
         String bluetooth = HostService.bluetoothStatus();
         if (running && !bluetooth.isEmpty()) sb.append("🔵 ").append(bluetooth).append("\n\n");
         String ips = localAddresses();
@@ -163,6 +184,9 @@ public class HostActivity extends WaslaActivity {
         details.setText(sb.toString().trim());
 
         toggle.setText(running ? "⏹ وقّف وصلة" : "▶️ شغّل وصلة");
+        wifiDirect.setText(Prefs.wifiDirect(this)
+                ? "📡 الواي فاي المباشر شغال — اضغط عشان تقفله"
+                : "📡 شغّل الواي فاي المباشر (من غير هوت سبوت ولا بلوتوث)");
 
         int missing = HostService.missingPermissions(this).size();
         permissions.setText(missing == 0 ? "✅ كل الأذونات تمام" : "⚠️ ناقص " + missing + " إذن — اضغط هنا");

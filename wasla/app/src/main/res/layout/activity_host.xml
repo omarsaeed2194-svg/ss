@@ -13,7 +13,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="سيب الموبايل ده في جيبك أو في الشنطة. موبايلك الأساسي يتوصل بيه بالبلوتوث (من غير هوت سبوت)، أو على الهوت سبوت أو نفس الواي فاي، و«وصلة» هتبعت له الرسايل والمكالمات."
+            android:text="سيب الموبايل ده في جيبك أو في الشنطة. موبايلك الأساسي يتوصل بيه بالبلوتوث، أو بالواي فاي المباشر (من غير هوت سبوت ولا بلوتوث)، أو على الهوت سبوت أو نفس الواي فاي، و«وصلة» هتبعت له الرسايل والمكالمات."
             android:textSize="15sp" />
 
         <LinearLayout
@@ -85,6 +85,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="🔋 خلّيها تشتغل من غير ما توفير البطارية يقفلها" />
+
+        <Button
+            android:id="@+id/wifi_direct"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
 
         <Button
             android:id="@+id/bt_settings"

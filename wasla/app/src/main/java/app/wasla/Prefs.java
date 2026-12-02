@@ -92,6 +92,15 @@ public final class Prefs {
         sp(c).edit().putString("last_bt", address).apply();
     }
 
+    /** Whether this phone should use Wi-Fi Direct (switched on by hand on both phones). */
+    public static boolean wifiDirect(Context c) {
+        return sp(c).getBoolean("wifi_direct", false);
+    }
+
+    public static void setWifiDirect(Context c, boolean on) {
+        sp(c).edit().putBoolean("wifi_direct", on).apply();
+    }
+
     /** Whether the background service should be running (restored after reboot). */
     public static boolean enabled(Context c) {
         return sp(c).getBoolean("enabled", false);

@@ -3,6 +3,7 @@
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
 
     <!-- Talking to the other phone over Wi-Fi / hotspot -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -13,6 +14,15 @@
     <!-- Talking to the other phone over Bluetooth, with no hotspot -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Talking to the other phone over Wi-Fi Direct, with no hotspot or Bluetooth.
+         Android 10-12 file Wi-Fi Direct under location; 13+ under "nearby devices". -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
 
     <!-- Staying alive in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

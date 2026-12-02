@@ -28,6 +28,7 @@ import app.wasla.MainActivity;
 import app.wasla.Phones;
 import app.wasla.Prefs;
 import app.wasla.R;
+import app.wasla.WifiDirect;
 import app.wasla.core.Channel;
 import app.wasla.core.Json;
 
@@ -35,6 +36,7 @@ import app.wasla.core.Json;
 public class ClientActivity extends WaslaActivity implements ClientService.Listener {
     private static final int REQ_PERMISSIONS = 1;
     private static final int REQ_CONTACT = 2;
+    private static final int REQ_WIFI_DIRECT = 3;
 
     private View setup;
     private View dashboard;
@@ -52,6 +54,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
     private Button battery;
     private Button toggle;
     private View btSettings;
+    private Button wifiDirect;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,6 +76,17 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
         battery = findViewById(R.id.battery);
         toggle = findViewById(R.id.toggle);
         btSettings = findViewById(R.id.bt_settings);
+        wifiDirect = findViewById(R.id.wifi_direct);
+        wifiDirect.setVisibility(WifiDirect.supported(this) ? View.VISIBLE : View.GONE);
+        wifiDirect.setOnClickListener(v -> {
+            boolean on = !Prefs.wifiDirect(this);
+            Prefs.setWifiDirect(this, on);
+            if (on && !WifiDirect.permitted(this)) {
+                requestPermissions(new String[]{WifiDirect.permission()}, REQ_WIFI_DIRECT);
+            }
+            ClientService.lookNow();
+            refresh();
+        });
         btSettings.setOnClickListener(v -> openBluetoothSettings());
         findViewById(R.id.setup_bt).setOnClickListener(v -> openBluetoothSettings());
 
@@ -238,6 +252,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] perms, int[] results) {
         super.onRequestPermissionsResult(requestCode, perms, results);
+        if (requestCode == REQ_WIFI_DIRECT) ClientService.lookNow();
         refresh();
     }
 
@@ -267,7 +282,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
         JSONObject st = ClientService.hostStatus();
         switch (running ? ClientService.state() : ClientService.OFF) {
             case ClientService.CONNECTED:
-                connState.setText("✅ متصلة بموبايل الشريحة " + (ClientService.viaBluetooth() ? "بالبلوتوث" : "بالواي فاي"));
+                connState.setText("✅ متصلة بموبايل الشريحة " + ClientService.viaLabel());
                 hostInfo.setText(describe(st));
                 break;
             case ClientService.WRONG_CODE:
@@ -276,7 +291,7 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
                 break;
             case ClientService.SEARCHING:
                 connState.setText("🔎 بدوّر على موبايل الشريحة…");
-                hostInfo.setText("اتأكد إن «وصلة» شغالة عليه، وإن الموبايلين متعملهم اقتران بالبلوتوث والبلوتوث مفتوح في الاتنين، أو إن الموبايل ده على الهوت سبوت بتاعه.");
+                hostInfo.setText("اتأكد إن «وصلة» شغالة عليه، وإن الموبايلين متوصلين بطريقة من دول: بلوتوث مفتوح في الاتنين ومتعملهم اقتران، أو واي فاي مباشر شغال في الاتنين، أو الموبايل ده على الهوت سبوت بتاعه.");
                 break;
             default:
                 connState.setText("⏸ وصلة متوقفة");
@@ -296,6 +311,9 @@ public class ClientActivity extends WaslaActivity implements ClientService.Liste
         }
 
         btSettings.setVisibility(ClientService.state() == ClientService.CONNECTED ? View.GONE : View.VISIBLE);
+        wifiDirect.setText(Prefs.wifiDirect(this)
+                ? "📡 الواي فاي المباشر شغال — اضغط عشان تقفله"
+                : "📡 شغّل الواي فاي المباشر (من غير هوت سبوت ولا بلوتوث)");
         permissions.setVisibility(missingPermissions().isEmpty() ? View.GONE : View.VISIBLE);
         PowerManager pm = getSystemService(PowerManager.class);
         battery.setVisibility(pm.isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);

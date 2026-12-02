@@ -30,7 +30,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="4dp"
-                android:text="١. نزّل «وصلة» على موبايل الشريحة واختار «اللي فيه الشريحة».\n٢. اربط الموبايلين ببعض بطريقة من دول:\n   • بالبلوتوث (من غير هوت سبوت): افتح البلوتوث في الاتنين واعمل اقتران (Pair) بينهم مرة واحدة.\n   • أو وصّل الموبايل ده على الهوت سبوت بتاع موبايل الشريحة.\n٣. اكتب هنا كود الربط اللي ظاهر هناك:"
+                android:text="١. نزّل «وصلة» على موبايل الشريحة واختار «اللي فيه الشريحة».\n٢. اربط الموبايلين ببعض بطريقة من دول:\n   • بالبلوتوث: افتح البلوتوث في الاتنين واعمل اقتران (Pair) بينهم مرة واحدة.\n   • بالواي فاي المباشر (من غير هوت سبوت ولا بلوتوث): شغّله من «وصلة» في الموبايلين.\n   • أو وصّل الموبايل ده على الهوت سبوت بتاع موبايل الشريحة.\n٣. اكتب هنا كود الربط اللي ظاهر هناك:"
                 android:textSize="15sp" />
 
             <EditText
@@ -146,6 +146,12 @@
                         android:text="إنهاء / رفض" />
                 </LinearLayout>
             </LinearLayout>
+
+            <Button
+                android:id="@+id/wifi_direct"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
 
             <Button
                 android:id="@+id/bt_settings"

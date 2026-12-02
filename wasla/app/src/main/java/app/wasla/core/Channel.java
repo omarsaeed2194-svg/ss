@@ -111,6 +111,11 @@ public final class Channel implements Closeable {
         }
     }
 
+    /** A secret derived from the pairing key for another purpose, e.g. the Wi-Fi Direct password. */
+    public static byte[] derive(byte[] pairingKey, String label) {
+        return hmac(pairingKey, label, new byte[0], new byte[0]);
+    }
+
     // ---------------------------------------------------------------- handshake
 
     /** Runs the SIM-phone side of the handshake on a freshly accepted Wi-Fi socket. */

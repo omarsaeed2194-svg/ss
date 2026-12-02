@@ -21,6 +21,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.RouteInfo;
+import android.net.wifi.p2p.WifiP2pInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -62,12 +63,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import app.wasla.Notifs;
 import app.wasla.Phones;
 import app.wasla.Prefs;
+import app.wasla.WifiDirect;
 import app.wasla.core.Channel;
 import app.wasla.core.Json;
 import app.wasla.core.Proto;
+import app.wasla.core.WifiDirectIds;
 
 /**
- * Runs on the main phone. Finds the SIM phone on its hotspot, the same Wi-Fi, or over Bluetooth,
+ * Runs on the main phone. Finds the SIM phone on its hotspot, the same Wi-Fi, over Bluetooth or
+ * Wi-Fi Direct,
  * keeps an encrypted connection to it, and turns its SMS and calls into notifications here.
  */
 public class ClientService extends Service {
@@ -86,7 +90,10 @@ public class ClientService extends Service {
     private static volatile ClientService instance;
     private static volatile int state = OFF;
     private static volatile String hostAddress;
-    private static volatile boolean viaBluetooth;
+    public static final String VIA_WIFI = "wifi";
+    public static final String VIA_BLUETOOTH = "bluetooth";
+    public static final String VIA_WIFI_DIRECT = "wifi-direct";
+    private static volatile String via = VIA_WIFI;
     private static volatile JSONObject hostStatus;
     private static volatile String callState = "idle";
     private static volatile String callNumber = "";
@@ -100,6 +107,7 @@ public class ClientService extends Service {
     private volatile boolean running;
     private volatile Channel channel;
     private volatile long lastHeard; // SystemClock.uptimeMillis() of the last message
+    private WifiDirect wifiDirect;      // opened on first use, on the connection thread
     private PowerManager.WakeLock eventLock;
     private ConnectivityManager.NetworkCallback networkCallback;
     private final Map<String, Long> seenSms = new LinkedHashMap<>();
@@ -113,7 +121,7 @@ public class ClientService extends Service {
             // Bluetooth sockets have no read timeout: drop a link that stayed silent for 80 s of
             // awake time (uptime does not count deep sleep, like a socket timeout).
             Channel c = channel;
-            if (c != null && viaBluetooth && SystemClock.uptimeMillis() - lastHeard > 80_000) c.close();
+            if (c != null && VIA_BLUETOOTH.equals(via) && SystemClock.uptimeMillis() - lastHeard > 80_000) c.close();
             main.postDelayed(this, 25_000);
         }
     };
@@ -149,9 +157,22 @@ public class ClientService extends Service {
         return hostAddress;
     }
 
-    /** True when connected to the SIM phone over Bluetooth rather than Wi-Fi. */
-    public static boolean viaBluetooth() {
-        return viaBluetooth;
+    /** How we reach the SIM phone, in words for the screen: "بالبلوتوث" and so on. */
+    public static String viaLabel() {
+        switch (via) {
+            case VIA_BLUETOOTH:
+                return "بالبلوتوث";
+            case VIA_WIFI_DIRECT:
+                return "بالواي فاي المباشر";
+            default:
+                return "بالواي فاي";
+        }
+    }
+
+    /** Look for the SIM phone again right now (e.g. after a setting changed). */
+    public static void lookNow() {
+        ClientService s = instance;
+        if (s != null) s.kick(false);
     }
 
     public static JSONObject hostStatus() {
@@ -275,6 +296,13 @@ public class ClientService extends Service {
             // was not registered
         }
         out.shutdownNow();
+        WifiDirect wd = wifiDirect;
+        if (wd != null) {
+            new Thread(() -> { // leave() waits for callbacks on the main thread
+                wd.leave();
+                wd.close();
+            }, "wasla-wifi-direct-leave").start();
+        }
         state = OFF;
         hostStatus = null;
         callState = "idle";
@@ -293,7 +321,7 @@ public class ClientService extends Service {
             case CONNECTED: {
                 JSONObject st = hostStatus;
                 int battery = st == null ? -1 : st.optInt("battery", -1);
-                return "متصلة بموبايل الشريحة " + (viaBluetooth ? "بالبلوتوث" : "بالواي فاي") + " ✓"
+                return "متصلة بموبايل الشريحة " + viaLabel() + " ✓"
                         + (battery >= 0 ? "  🔋" + battery + "%" : "");
             }
             case WRONG_CODE:
@@ -424,7 +452,7 @@ public class ClientService extends Service {
 
     /**
      * Finds the SIM phone and runs the handshake: Wi-Fi first (hotspot or the same network),
-     * then Bluetooth. Returns null when it is nowhere to be found.
+     * then Bluetooth, then Wi-Fi Direct. Returns null when it is nowhere to be found.
      *
      * @throws Channel.AuthException when the SIM phone answered but the pairing code is wrong
      */
@@ -436,7 +464,7 @@ public class ClientService extends Service {
                 // We ping every 25 s; silence for 80 s means the SIM phone is gone.
                 s.setSoTimeout(80_000);
                 hostAddress = s.getInetAddress().getHostAddress();
-                viaBluetooth = false;
+                via = VIA_WIFI;
                 Prefs.setLastHost(this, hostAddress);
                 return c;
             } catch (Channel.AuthException e) {
@@ -446,7 +474,42 @@ public class ClientService extends Service {
                 closeQuietly(s);
             }
         }
-        return connectBluetooth(key);
+        Channel c = connectBluetooth(key);
+        return c != null ? c : connectWifiDirect(key);
+    }
+
+    /**
+     * Joins the SIM phone's private Wi-Fi Direct group (name and password come from the pairing
+     * code) and connects to it over TCP. Only when the user switched Wi-Fi Direct on here.
+     */
+    private Channel connectWifiDirect(byte[] key) throws Channel.AuthException {
+        if (!Prefs.wifiDirect(this) || !WifiDirect.permitted(this) || !WifiDirect.wifiOn(this)) return null;
+        if (wifiDirect == null) wifiDirect = WifiDirect.open(this);
+        WifiDirect wd = wifiDirect;
+        if (wd == null) return null;
+
+        WifiP2pInfo info = wd.connectionInfo();
+        if (info == null || !info.groupFormed || info.isGroupOwner || info.groupOwnerAddress == null) {
+            info = wd.join(WifiDirectIds.networkName(key), WifiDirectIds.passphrase(key));
+        }
+        if (info == null || !running) return null;
+        // The group's interface is a local network every app can reach, so no binding here.
+        String owner = info.groupOwnerAddress.getHostAddress();
+        Socket s = tryConnect(null, owner);
+        if (s == null) return null;
+        try {
+            Channel c = Channel.clientHandshake(s, key);
+            s.setSoTimeout(80_000);
+            hostAddress = owner;
+            via = VIA_WIFI_DIRECT;
+            return c;
+        } catch (Channel.AuthException e) {
+            closeQuietly(s);
+            throw e;
+        } catch (IOException e) {
+            closeQuietly(s);
+            return null;
+        }
     }
 
     /**
@@ -492,7 +555,7 @@ public class ClientService extends Service {
                 }
                 String name = d.getName();
                 hostAddress = name == null || name.isEmpty() ? d.getAddress() : name;
-                viaBluetooth = true;
+                via = VIA_BLUETOOTH;
                 Prefs.setLastBluetooth(this, d.getAddress());
                 return c;
             } catch (Channel.AuthException e) {
